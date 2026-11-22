@@ -2502,6 +2502,18 @@ set_var_lval(
 	    return;
 	}
 
+	// The dict can have a type that is not the declared type of the
+	// variable, e.g. a dict<number> created in Vim9 script and changed
+	// in a legacy function or through g:.
+	if (lp->ll_dict != NULL && lp->ll_dict->dv_type != NULL
+		&& lp->ll_dict->dv_type->tt_member != NULL
+		&& check_typval_arg_type(lp->ll_dict->dv_type->tt_member,
+						      rettv, NULL, 0) == FAIL)
+	{
+	    lp->ll_name_end = NULL;
+	    return;
+	}
+
 	// If the lval is a List and the type of the list is not yet set,
 	// then set the item type from the declared type of the variable.
 	if (in_vim9script() && rettv->v_type == VAR_LIST
@@ -2538,6 +2550,16 @@ set_var_lval(
 	}
 	else if (op != NULL && *op != '=')
 	{
+	    // The result of ".." is a string, an item of another type, e.g.
+	    // a number in a dict<number>, cannot hold it.
+	    if (*op == '.' && lp->ll_valtype != NULL
+		    && lp->ll_valtype->tt_type != VAR_STRING
+		    && lp->ll_valtype->tt_type != VAR_ANY
+		    && lp->ll_valtype->tt_type != VAR_UNKNOWN)
+	    {
+		emsg(_(e_can_only_concatenate_to_string));
+		return;
+	    }
 	    tv_op(lp->ll_tv, rettv, op);
 	    return;
 	}
@@ -6679,14 +6701,20 @@ list_tv2string(
     }
     else
     {
-	int old_copyID;
-	if (restore_copyID)
-	    old_copyID = tv->vval.v_list->lv_copyID;
+	list_T	*l = tv->vval.v_list;
+	int	old_copyID;
 
-	tv->vval.v_list->lv_copyID = copyID;
+	if (restore_copyID)
+	    old_copyID = l->lv_copyID;
+
+	// Keep a reference, the string() method of an object item could
+	// remove the last reference to the list.
+	++l->lv_refcount;
+	l->lv_copyID = copyID;
 	*tofree = list2string(tv, copyID, restore_copyID);
 	if (restore_copyID)
-	    tv->vval.v_list->lv_copyID = old_copyID;
+	    l->lv_copyID = old_copyID;
+	list_unref(l);
 	r = *tofree;
     }
 
@@ -6728,10 +6756,14 @@ tuple_tv2string(
 	if (restore_copyID)
 	    old_copyID = tuple->tv_copyID;
 
+	// Keep a reference, the string() method of an object item could
+	// remove the last reference to the tuple.
+	++tuple->tv_refcount;
 	tuple->tv_copyID = copyID;
 	*tofree = tuple2string(tv, copyID, restore_copyID);
 	if (restore_copyID)
 	    tuple->tv_copyID = old_copyID;
+	tuple_unref(tuple);
 	r = *tofree;
     }
 
@@ -6768,14 +6800,20 @@ dict_tv2string(
     }
     else
     {
-	int old_copyID;
-	if (restore_copyID)
-	    old_copyID = tv->vval.v_dict->dv_copyID;
+	dict_T	*d = tv->vval.v_dict;
+	int	old_copyID;
 
-	tv->vval.v_dict->dv_copyID = copyID;
+	if (restore_copyID)
+	    old_copyID = d->dv_copyID;
+
+	// Keep a reference, the string() method of an object item could
+	// remove the last reference to the dict.
+	++d->dv_refcount;
+	d->dv_copyID = copyID;
 	*tofree = dict2string(tv, copyID, restore_copyID);
 	if (restore_copyID)
-	    tv->vval.v_dict->dv_copyID = old_copyID;
+	    d->dv_copyID = old_copyID;
+	dict_unref(d);
 	r = *tofree;
     }
 
@@ -6890,11 +6928,15 @@ object_tv2string(
 	if (restore_copyID)
 	    old_copyID = obj->obj_copyID;
 
+	// Keep a reference, the string() method could remove the last
+	// reference to the object.
+	++obj->obj_refcount;
 	obj->obj_copyID = copyID;
 	*tofree = object2string(obj, numbuf, copyID, echo_style,
 				restore_copyID, composite_val);
 	if (restore_copyID)
 	    obj->obj_copyID = old_copyID;
+	object_unref(obj);
 	r = *tofree;
     }
 
