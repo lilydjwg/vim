@@ -989,12 +989,10 @@ apply_general_options(win_T *wp, dict_T *dict)
 image_done:
 	;
     }
-    else
+    else if (wp->w_popup_imagep == NULL)
     {
 	// Create a image placement with no backing images. This is so that it
 	// will affect the calculations of other popup images.
-	if (wp->w_popup_imagep != NULL)
-	    image_placement_mark_free(wp->w_popup_imagep);
 	wp->w_popup_imagep = image_placement_new(NULL, wp->w_id,
 		iplace_use, true);
 
@@ -1191,8 +1189,14 @@ image_done:
 	}
 	if (ok)
 	{
-	    wp->w_popup_mask = di->di_tv.vval.v_list;
-	    ++wp->w_popup_mask->lv_refcount;
+	    // Use a copy, the List may be changed later.
+	    list_T *mask = list_copy(di->di_tv.vval.v_list, TRUE, TRUE,
+								 get_copyID());
+
+	    if (mask == NULL)
+		return FAIL;
+	    list_unref(wp->w_popup_mask);
+	    wp->w_popup_mask = mask;
 	    VIM_CLEAR(wp->w_popup_mask_cells);
 	}
 	else

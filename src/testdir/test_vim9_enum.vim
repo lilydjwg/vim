@@ -323,6 +323,24 @@ def Test_enum_parse()
   END
   v9.CheckSourceFailure(lines, 'E1428: Duplicate enum value: Foo', 3)
 
+  # Enum value with the same name as the "values" class variable
+  lines =<< trim END
+    vim9script
+    enum A
+      Foo, values, Bar
+    endenum
+  END
+  v9.CheckSourceFailure(lines, 'E1369: Duplicate variable: values', 3)
+
+  lines =<< trim END
+    vim9script
+    enum A
+      Foo,
+      values
+    endenum
+  END
+  v9.CheckSourceFailure(lines, 'E1369: Duplicate variable: values', 4)
+
   # Try extending a class when defining an enum
   lines =<< trim END
     vim9script
@@ -1197,6 +1215,24 @@ def Test_enum_enhanced()
     assert_equal(16.0, Vehicle.bus.CarbonFootprint())
   END
   v9.CheckSourceSuccess(lines)
+
+  # enum value constructor arguments longer than 1024 bytes
+  lines =<< trim END
+    vim9script
+    enum Msg
+      Short('abc'),
+      Long('LONGSTR', [LONGLIST])
+      var text: string
+      var nums: list<number> = []
+    endenum
+    assert_equal(3000, len(Msg.Long.text))
+    assert_equal(600, len(Msg.Long.nums))
+    assert_equal(1, Msg.Long.ordinal)
+  END
+  lines[3] = substitute(lines[3], 'LONGSTR', repeat('x', 3000), '')
+  lines[3] = substitute(lines[3], 'LONGLIST',
+                        range(600)->map((_, v) => '1')->join(', '), '')
+  v9.CheckSourceSuccess(lines)
 enddef
 
 " Test for the enum value 'name' variable {{{1
@@ -1417,6 +1453,23 @@ def Test_enum_invoke_constructor()
     endenum
   END
   v9.CheckSourceFailureList(lines, ['E1100:', 'E1100:'], 1)
+
+  # an enum cannot be instantiated after initializing an enum value failed
+  lines =<< trim END
+    vim9script
+    def g:EnumNewAfterInitFailure(): string
+      return Planet.new().name
+    enddef
+    enum Planet
+      earth(1),
+      mars(g:enum_no_such_var)
+      var n: number
+    endenum
+  END
+  v9.CheckSourceFailure(lines, 'E121: Undefined variable: g:enum_no_such_var', 9)
+  assert_fails('g:EnumNewAfterInitFailure()',
+               'E1325: Method "new" not found in class "Planet"')
+  delfunc g:EnumNewAfterInitFailure
 enddef
 
 " Test for checking "this" in an enum constructor {{{1

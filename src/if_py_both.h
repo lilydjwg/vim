@@ -1311,9 +1311,12 @@ _VimChdir(PyObject *_chdir, PyObject *args, PyObject *kwargs)
     PyObject	*newwd;
     PyObject	*todecref;
     char_u	*new_dir;
+    char_u	old_dir[MAXPATHL];
+    int		have_old_dir;
 
     if (_chdir == NULL)
 	return NULL;
+    have_old_dir = mch_dirname(old_dir, MAXPATHL) == OK;
     if (!(ret = PyObject_Call(_chdir, args, kwargs)))
 	return NULL;
 
@@ -1348,7 +1351,7 @@ _VimChdir(PyObject *_chdir, PyObject *args, PyObject *kwargs)
     Py_DECREF(newwd);
     Py_XDECREF(todecref);
 
-    post_chdir(CDSCOPE_GLOBAL);
+    post_chdir(CDSCOPE_GLOBAL, have_old_dir ? old_dir : NULL);
 
     if (VimTryEnd())
     {
@@ -3053,9 +3056,7 @@ ListAssIndex(ListObject *self, Py_ssize_t index, PyObject *obj)
 			"list item %d"), (int) index);
 	    return -1;
 	}
-	vimlist_remove(l, li, li);
-	clear_tv(&li->li_tv);
-	vim_free(li);
+	listitem_remove(l, li);
 	return 0;
     }
 
@@ -3757,6 +3758,7 @@ FunctionConstructor(PyTypeObject *subtype, PyObject *args, PyObject *kwargs)
 		    copy_tv(&li->li_tv, curtv++);
 	    }
 	    list_unref(argslist);
+	    argslist = NULL;
 	}
 	if (selfdict != NULL)
 	{
