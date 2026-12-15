@@ -301,6 +301,12 @@ def Test_enum_parse()
   END
   v9.CheckSourceFailure(lines, 'E1418: Invalid enum value declaration: _Apple, Orange', 3)
 
+  # enum value with a reserved name
+  for name in ['this', 'super', 'true', 'null_list']
+    lines = ['vim9script', 'enum Fruit', $'  Apple, {name}', 'endenum']
+    v9.CheckSourceFailure(lines, $'E1034: Cannot use reserved name {name}', 3)
+  endfor
+
   # Additional command after "enumvalue"
   lines =<< trim END
     vim9script
@@ -620,6 +626,21 @@ def Test_enum_modify()
     defcompile
   END
   v9.CheckSourceFailure(lines, 'E1012: Type mismatch; expected enum<Foo> but got number', 1)
+
+  # Under :silent! changing an enum value gives only one error
+  lines =<< trim END
+    vim9script
+    enum Foo
+      Apple, Orange
+    endenum
+    for cmd in ['Foo.Apple = Foo.Orange', 'unlet Foo.Apple', 'lockvar Foo.Apple']
+      v:errmsg = ''
+      exe 'silent! ' .. cmd
+      assert_equal('E1423: Enum value "Foo.Apple" cannot be modified', v:errmsg, cmd)
+    endfor
+    assert_equal([Foo.Apple, Foo.Orange], Foo.values)
+  END
+  v9.CheckSourceSuccess(lines)
 
   # Try assigning a number to an enum
   lines =<< trim END
