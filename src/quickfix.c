@@ -2380,7 +2380,9 @@ qf_add_entry(
     int
 qf_resize_stack(int n)
 {
-    if (ql_info == NULL)
+    // Resizing moves the lists, which may be in use by the quickfix code
+    // that triggered an autocommand.
+    if (ql_info == NULL || quickfix_busy > 0)
 	return FAIL;
 
     if (qf_resize_stack_base(ql_info, n) == FAIL)
@@ -2396,6 +2398,11 @@ qf_resize_stack(int n)
     int
 ll_resize_stack(win_T *wp, int n)
 {
+    // Resizing moves the lists, which may be in use by the quickfix code
+    // that triggered an autocommand.
+    if (quickfix_busy > 0)
+	return FAIL;
+
     // check if given window is a location list window;
     // if so then sync its 'lhistory' to the parent window or vice versa
     if (IS_LL_WINDOW(wp))
@@ -5276,6 +5283,9 @@ qf_fill_buffer(qf_list_T *qfl, buf_T *buf, qfline_T *old_last, int qf_winid)
 	char_u		dirname[MAXPATHL];
 	int		invalid_val = FALSE;
 	int		prev_bufnr = -1;
+	int_u		save_qfid = qfl->qf_id;
+	long		save_changedtick = qfl->qf_changedtick;
+	int		list_changed;
 
 	*dirname = NUL;
 
@@ -5299,7 +5309,12 @@ qf_fill_buffer(qf_list_T *qfl, buf_T *buf, qfline_T *old_last, int qf_winid)
 	if (qftf_list != NULL)
 	    qftf_li = qftf_list->lv_first;
 
-	while (lnum < qfl->qf_count)
+	// The 'quickfixtextfunc' function may have changed the list, then the
+	// entries may have been freed and the buffer was already updated.
+	list_changed = qfl->qf_id != save_qfid
+				|| qfl->qf_changedtick != save_changedtick;
+
+	while (!list_changed && lnum < qfl->qf_count)
 	{
 	    char_u	*qftf_str = NULL;
 
@@ -5327,7 +5342,7 @@ qf_fill_buffer(qf_list_T *qfl, buf_T *buf, qfline_T *old_last, int qf_winid)
 		qftf_li = qftf_li->li_next;
 	}
 
-	if (old_last == NULL)
+	if (old_last == NULL && !list_changed)
 	    // Delete the empty line which is now at the end
 	    (void)ml_delete(lnum + 1);
 
@@ -8485,6 +8500,7 @@ set_ref_in_quickfix(int copyID)
     int		abort = FALSE;
     tabpage_T	*tp;
     win_T	*win;
+    qf_delq_T	*q;
 
     if (ql_info == NULL)
 	return TRUE;
@@ -8500,6 +8516,19 @@ set_ref_in_quickfix(int copyID)
     abort = set_ref_in_callback(&qftf_cb, copyID);
     if (abort)
 	return abort;
+
+    // Location list stacks that are waiting to be freed are no longer used
+    // by a window, but they are still freed later.
+    for (q = qf_delq_head; q != NULL; q = q->next)
+    {
+	abort = mark_quickfix_ctx(q->qi, copyID);
+	if (abort)
+	    return abort;
+
+	abort = mark_quickfix_user_data(q->qi, copyID);
+	if (abort)
+	    return abort;
+    }
 
     FOR_ALL_TAB_WINDOWS(tp, win)
     {
